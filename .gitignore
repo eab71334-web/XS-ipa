@@ -1,0 +1,7 @@
+.native-build/
+native/lib/
+native/include/
+build/
+*.xcodeproj
+*.ipa
+.DS_Store
