@@ -64,3 +64,85 @@ jobs:
           gh release create latest XS.ipa \
             --title "XS (latest)" \
             --notes "Unsigned IPA — sign it once with your certificate, then install."
+
+  deploy:
+    # Signs the app with your certificate and publishes an install page (GitHub Pages)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      P12_BASE64: ${{ secrets.P12_BASE64 }}
+      P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+      PROVISION_BASE64: ${{ secrets.PROVISION_BASE64 }}
+      BUNDLE_ID: ${{ vars.BUNDLE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        id: chk
+        run: |
+          if [ -n "$P12_BASE64" ] && [ -n "$PROVISION_BASE64" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Secrets P12_BASE64 / P12_PASSWORD / PROVISION_BASE64 are missing - install page skipped"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.chk.outputs.ok == 'true'
+        with:
+          name: XS
+
+      - name: Build zsign (Linux)
+        if: steps.chk.outputs.ok == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libssl-dev zlib1g-dev zip unzip
+          git clone --depth 1 https://github.com/zhlynn/zsign.git /tmp/zsign
+          cd /tmp/zsign
+          g++ -std=gnu++17 -O2 -w -o /tmp/zsign-bin $(find src -name '*.cpp') \
+            -Isrc -Isrc/common -lcrypto -lz -lpthread
+
+      - name: Sign IPA
+        if: steps.chk.outputs.ok == 'true'
+        run: |
+          echo "$P12_BASE64" | base64 -d > cert.p12
+          echo "$PROVISION_BASE64" | base64 -d > app.mobileprovision
+          if [ -n "$BUNDLE_ID" ]; then BID_ARGS="-b $BUNDLE_ID"; else BID_ARGS=""; fi
+          /tmp/zsign-bin -k cert.p12 -p "$P12_PASSWORD" -m app.mobileprovision $BID_ARGS -o XS-signed.ipa XS.ipa
+          rm -f cert.p12 app.mobileprovision
+
+      - name: Build install page
+        if: steps.chk.outputs.ok == 'true'
+        run: |
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr 'A-Z' 'a-z')
+          REPO="${GITHUB_REPOSITORY#*/}"
+          BASE="https://$OWNER.github.io/$REPO"
+          mkdir -p site_out
+          cp XS-signed.ipa site_out/XS.ipa
+          BID=$(python3 - <<'PY'
+          import zipfile, re, plistlib
+          z = zipfile.ZipFile("XS-signed.ipa")
+          name = next(n for n in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n))
+          print(plistlib.loads(z.read(name))["CFBundleIdentifier"])
+          PY
+          )
+          echo "Bundle ID: $BID"
+          sed "s#__IPA_URL__#$BASE/XS.ipa#; s#__BUNDLE_ID__#$BID#" site/manifest.plist.tpl > site_out/manifest.plist
+          sed "s#__INSTALL_URL__#itms-services://?action=download-manifest\&url=$BASE/manifest.plist#" site/index.html > site_out/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.chk.outputs.ok == 'true'
+        with:
+          path: site_out
+
+      - name: Deploy to GitHub Pages
+        if: steps.chk.outputs.ok == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4

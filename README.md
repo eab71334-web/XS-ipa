@@ -18,3 +18,12 @@
 ## ملاحظات
 - التوقيع يحتاج شهادة وملف provisioning صالحين.
 - إذا فشل البناء في خطوة zsign، أرسل لي سجل الخطأ وأعدّل السكربت.
+
+## صفحة التثبيت (مثل موقع ESign)
+الـ workflow يوقّع التطبيق بشهادتك وينشر صفحة فيها زر **تثبيت** على GitHub Pages.
+
+الإعداد مرة واحدة (من المتصفح): Settings ← Pages ← Source: **GitHub Actions**، ثم Settings ← Secrets and variables ← Actions وأضف:
+- `P12_BASE64` ← الشهادة .p12 بصيغة base64
+- `P12_PASSWORD` ← كلمة سر الشهادة
+- `PROVISION_BASE64` ← ملف .mobileprovision بصيغة base64
+- (اختياري، في Variables) `BUNDLE_ID` ← لتغيير الـ Bundle ID ليطابق الـ provisioning
